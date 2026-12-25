@@ -1,0 +1,6 @@
+{
+  "name": "TETHERBOUND",
+  "description": "Multiplayer 3D chained-together physics climber built with React Three Fiber, Cannon-es rope constraints, Firebase matchmaking, and WebSocket lag compensation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

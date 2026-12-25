@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public player profile and career climb stats (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "photoURL": { "type": "string", "maxLength": 512 },
+        "bestAltitude": { "type": "number" },
+        "bestScore": { "type": "number" },
+        "bestTimeSec": { "type": "number" },
+        "runsCompleted": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "bestAltitude", "bestScore", "bestTimeSec", "runsCompleted", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Owner-only private account preferences and email.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "preferredPlatform": { "type": "string", "enum": ["pc", "android", "auto"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "preferredPlatform", "updatedAt"]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Multiplayer matchmaking room state.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 4, "maxLength": 8, "pattern": "^[A-Z0-9]+$" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"] },
+        "isPublic": { "type": "boolean" },
+        "maxPlayers": { "type": "number" },
+        "playerCount": { "type": "number" },
+        "mapSeed": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "code", "hostUid", "hostName", "status", "isPublic", "maxPlayers", "playerCount", "mapSeed", "createdAt", "updatedAt"]
+    },
+    "RoomMember": {
+      "title": "RoomMember",
+      "description": "Active member inside a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "color": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "ready": { "type": "boolean" },
+        "altitude": { "type": "number" },
+        "checkpoint": { "type": "number" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "color", "ready", "altitude", "checkpoint", "joinedAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Submitted high-altitude or summit climb record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "altitude": { "type": "number" },
+        "score": { "type": "number" },
+        "clearTimeSec": { "type": "number" },
+        "mode": { "type": "string", "enum": ["solo", "coop"] },
+        "roomCode": { "type": "string", "maxLength": 8 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "altitude", "score", "clearTimeSec", "mode", "createdAt"]
+    },
+    "AppRelease": {
+      "title": "AppRelease",
+      "description": "Release manifest for in-game Firebase Storage auto-updates.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "versionCode": { "type": "number" },
+        "channel": { "type": "string", "enum": ["stable", "beta"] },
+        "releaseNotes": { "type": "string", "maxLength": 1200 },
+        "storagePathApk": { "type": "string", "maxLength": 256 },
+        "storagePathExe": { "type": "string", "maxLength": 256 },
+        "storagePathBundle": { "type": "string", "maxLength": 256 },
+        "fileSizeBytes": { "type": "number" },
+        "mandatory": { "type": "boolean" },
+        "publishedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["version", "versionCode", "channel", "releaseNotes", "fileSizeBytes", "mandatory", "publishedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public-safe player profile and climb records."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner-only private profile metadata."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Active multiplayer rooms for matchmaking."
+    },
+    "/rooms/{roomId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/RoomMember" },
+      "description": "Players participating in a multiplayer room."
+    },
+    "/leaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Global leaderboard records."
+    },
+    "/releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/AppRelease" },
+      "description": "App release manifests pointing to Firebase Storage artifacts."
+    }
+  }
+}

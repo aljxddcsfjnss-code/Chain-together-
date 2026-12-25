@@ -1,0 +1,208 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'bestAltitude', 'bestScore', 'bestTimeSec', 'runsCompleted', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'bestAltitude', 'bestScore', 'bestTimeSec', 'runsCompleted', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.bestAltitude is number && data.bestAltitude >= 0 && data.bestAltitude <= 5000
+        && data.bestScore is number && data.bestScore >= 0 && data.bestScore <= 1000000
+        && data.bestTimeSec is number && data.bestTimeSec >= 0 && data.bestTimeSec <= 86400
+        && data.runsCompleted is number && data.runsCompleted >= 0 && data.runsCompleted <= 100000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'preferredPlatform', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'preferredPlatform', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.preferredPlatform is string && data.preferredPlatform in ['pc', 'android', 'auto']
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll(['roomId', 'code', 'hostUid', 'hostName', 'status', 'isPublic', 'maxPlayers', 'playerCount', 'mapSeed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'code', 'hostUid', 'hostName', 'status', 'isPublic', 'maxPlayers', 'playerCount', 'mapSeed', 'createdAt', 'updatedAt'])
+        && isValidId(data.roomId)
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 8 && data.code.matches('^[A-Z0-9]+$')
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 48
+        && data.status is string && data.status in ['waiting', 'playing', 'finished']
+        && data.isPublic is bool
+        && data.maxPlayers is number && data.maxPlayers >= 2 && data.maxPlayers <= 4
+        && data.playerCount is number && data.playerCount >= 1 && data.playerCount <= 4
+        && data.mapSeed is number && data.mapSeed >= 0 && data.mapSeed <= 999999
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRoomMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'color', 'ready', 'altitude', 'checkpoint', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'color', 'ready', 'altitude', 'checkpoint', 'joinedAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.color is string && data.color.size() >= 4 && data.color.size() <= 16
+        && data.ready is bool
+        && data.altitude is number && data.altitude >= 0 && data.altitude <= 5000
+        && data.checkpoint is number && data.checkpoint >= 0 && data.checkpoint <= 50
+        && data.joinedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'altitude', 'score', 'clearTimeSec', 'mode', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'altitude', 'score', 'clearTimeSec', 'mode', 'roomCode', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.altitude is number && data.altitude >= 0 && data.altitude <= 5000
+        && data.score is number && data.score >= 0 && data.score <= 1000000
+        && data.clearTimeSec is number && data.clearTimeSec >= 1 && data.clearTimeSec <= 86400
+        && data.mode is string && data.mode in ['solo', 'coop']
+        && (!('roomCode' in data) || (data.roomCode is string && data.roomCode.size() <= 8))
+        && data.createdAt == request.time;
+    }
+
+    // ---- Admins (read-only self check; managed externally) ----
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, create, update, delete: if false;
+    }
+
+    // ---- Public-safe user profiles ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isValidId(userId) && isVerified() && isOwner(userId)
+        && isValidUserProfile(incoming());
+      allow update: if isValidId(userId) && isVerified() && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'bestAltitude', 'bestScore', 'bestTimeSec', 'runsCompleted', 'updatedAt']);
+      allow delete: if false;
+
+      // ---- Split-collection private PII ----
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && isVerified() && isOwner(userId)
+          && isValidUserPrivate(incoming());
+        allow update: if isValidId(userId) && isValidId(docId) && isVerified() && isOwner(userId)
+          && isValidUserPrivate(incoming())
+          && incoming().uid == existing().uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'preferredPlatform', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // ---- Multiplayer rooms ----
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn();
+      allow list: if isSignedIn() && (resource.data.isPublic == true || resource.data.hostUid == request.auth.uid);
+      allow create: if isValidId(roomId) && isVerified()
+        && isValidRoom(incoming())
+        && incoming().roomId == roomId
+        && incoming().hostUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().status == 'waiting'
+        && incoming().playerCount == 1;
+      allow update: if isValidId(roomId) && isVerified()
+        && isValidRoom(incoming())
+        && existing().status != 'finished'
+        && incoming().roomId == existing().roomId
+        && incoming().code == existing().code
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (existing().hostUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isPublic', 'playerCount', 'mapSeed', 'updatedAt']))
+          || (incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'updatedAt'])
+            && incoming().playerCount <= existing().maxPlayers)
+        );
+      allow delete: if isValidId(roomId) && isVerified()
+        && (existing().hostUid == request.auth.uid || isAdmin());
+
+      match /members/{memberId} {
+        allow get: if isValidId(roomId) && isValidId(memberId) && isSignedIn()
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+        allow list: if isSignedIn() && resource.data.uid is string
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+        allow create: if isValidId(roomId) && isValidId(memberId) && isVerified()
+          && isOwner(memberId)
+          && isValidRoomMember(incoming())
+          && incoming().joinedAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+        allow update: if isValidId(roomId) && isValidId(memberId) && isVerified()
+          && isOwner(memberId)
+          && isValidRoomMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'color', 'ready', 'altitude', 'checkpoint', 'updatedAt']);
+        allow delete: if isValidId(roomId) && isValidId(memberId) && isVerified()
+          && (isOwner(memberId) || isAdmin());
+      }
+    }
+
+    // ---- Global leaderboard ----
+    match /leaderboard/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if resource.data.score >= 0;
+      allow create: if isValidId(entryId) && isVerified()
+        && isValidLeaderboardEntry(incoming());
+      allow update, delete: if false;
+    }
+
+    // ---- App release manifests (Firebase Storage Auto-Updates) ----
+    match /releases/{releaseId} {
+      allow get: if isValidId(releaseId);
+      allow list: if resource.data.channel in ['stable', 'beta'];
+      allow create, update, delete: if isAdmin();
+    }
+  }
+}

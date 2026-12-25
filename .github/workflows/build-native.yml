@@ -1,0 +1,131 @@
+name: Build Signed Native APK & Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install dependencies & build web bundle
+        run: |
+          npm install --no-audit --no-fund
+          npx vite build --base=./
+      - name: Add Capacitor Android & compile signed Release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          npm install --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -x lint -x lintVitalRelease -x lintVitalAnalyzeRelease
+          cd ..
+          mkdir -p release-out
+          UNSIGNED="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$UNSIGNED" ]; then
+            UNSIGNED="$(find android/app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          fi
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED" release-out/tetherbound-aligned.apk
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release-out/release.jks
+            PASS="$KEYSTORE_PASS"
+            ALIAS="$KEY_ALIAS"
+            KPASS="${KEY_PASS:-$KEYSTORE_PASS}"
+          else
+            PASS="TetherboundRelease2026!"
+            ALIAS="tetherbound"
+            KPASS="$PASS"
+            keytool -genkeypair -noprompt \
+              -keystore release-out/release.jks \
+              -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$KPASS" \
+              -dname "CN=TETHERBOUND, OU=Games, O=Tetherbound, C=US"
+          fi
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks release-out/release.jks \
+            --ks-key-alias "$ALIAS" \
+            --ks-pass "pass:$PASS" \
+            --key-pass "pass:$KPASS" \
+            --out release-out/tetherbound.apk \
+            release-out/tetherbound-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose release-out/tetherbound.apk
+          ls -lh release-out/tetherbound.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tetherbound-android-apk
+          path: release-out/tetherbound.apk
+          if-no-files-found: error
+
+  windows-exe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies & build web bundle
+        run: |
+          npm install --no-audit --no-fund
+          npx vite build --base=./
+      - name: Build Windows EXE (NSIS Installer & Portable)
+        run: |
+          npm install --no-save --no-audit --no-fund -D electron@35 electron-builder@26
+          npx electron-builder --win --x64 --config electron-builder.yml --publish never
+          ls -lh dist-electron/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tetherbound-windows-exe
+          path: dist-electron/*.exe
+          if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android-apk, windows-exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish GitHub Release with APK & EXE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            artifacts/tetherbound-android-apk/tetherbound.apk \
+            artifacts/tetherbound-windows-exe/*.exe \
+            --title "TETHERBOUND ${GITHUB_REF_NAME}" \
+            --notes "Automated signed Android APK and Windows EXE builds for TETHERBOUND."
